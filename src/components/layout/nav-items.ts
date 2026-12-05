@@ -3,6 +3,7 @@ import {
   Building,
   ChartColumn,
   ClipboardList,
+  ClipboardCheck,
   ClipboardPaste,
   FileCheck,
   HardHat,
@@ -89,6 +90,13 @@ export const OBJECT_NAV: readonly NavItem[] = [
 
 // Д-94: «Общее по организации» — то, что не относится к одному объекту.
 export const COMMON_NAV: readonly NavItem[] = [
+  {
+    path: "/onboarding",
+    label: "Запуск пилота",
+    icon: ClipboardCheck,
+    hint: "Чек-лист: сотрудники, справочники, объект, остатки, первые операции",
+    permissions: ["members.manage"],
+  },
   {
     path: "/finance",
     label: "Касса без объекта",

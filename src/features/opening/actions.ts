@@ -6,6 +6,12 @@ import { toNumber } from "@/lib/decimal";
 import { revalidateApp } from "@/lib/revalidate";
 import { createClient } from "@/lib/supabase/server";
 
+import { readFirstSheet } from "@/features/catalog/import/read-xlsx";
+import { listAccounts } from "@/features/finance/queries";
+import { listProjectOptions } from "@/features/shared/lookups";
+import { selectAll } from "@/lib/supabase/select-all";
+
+import { resolveOpeningSheet, type OpeningImportResult } from "./import";
 import { openingSchema } from "./schemas";
 
 type Posted = { id: string; number: string | null; status: string };
@@ -86,4 +92,70 @@ export async function deleteOpening(id: string): Promise<ActionResult> {
   if (error) return fail(dbErrorMessage(error));
   revalidateApp();
   return ok();
+}
+
+const MAX_OPENING_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Загрузка строк «Ввода остатков» из Excel (FR-OPN-02), шаг «проверка»: файл → строки с ошибками по
+ * номерам строк. Ничего не пишет: проверенные строки форма кладёт в черновик, дальше — обычные
+ * «Сохранить черновик» и «Провести».
+ */
+export async function previewOpeningImport(
+  formData: FormData,
+): Promise<ActionResult<OpeningImportResult>> {
+  const auth = await authorize("opening_balances.manage");
+  if (!auth.ok) return fail(auth.error);
+  const kind = formData.get("kind");
+  const file = formData.get("file");
+  if (kind !== "STOCK" && kind !== "CASH" && kind !== "PAYABLES")
+    return fail("Неизвестный вид остатков");
+  if (!(file instanceof File) || file.size === 0) return fail("Выберите файл");
+  if (file.size > MAX_OPENING_BYTES) return fail("Файл больше 2 МБ — разбейте на части");
+  if (!file.name.toLowerCase().endsWith(".xlsx"))
+    return fail("Нужен файл Excel .xlsx (шаблон можно скачать выше)");
+
+  let matrix;
+  try {
+    matrix = await readFirstSheet(await file.arrayBuffer());
+  } catch {
+    return fail("Не удалось прочитать файл — сохраните его в Excel как .xlsx");
+  }
+
+  const supabase = await createClient();
+  const orgId = auth.org.id;
+  const [materials, suppliers, accounts, projects] = await Promise.all([
+    selectAll((from, to) =>
+      supabase
+        .from("materials")
+        .select("id, name, code", { count: "exact" })
+        .eq("organization_id", orgId)
+        .eq("is_active", true)
+        .order("id")
+        .range(from, to),
+    ),
+    selectAll((from, to) =>
+      supabase
+        .from("suppliers")
+        .select("id, name, tax_id", { count: "exact" })
+        .eq("organization_id", orgId)
+        .eq("is_active", true)
+        .order("id")
+        .range(from, to),
+    ),
+    listAccounts(orgId, true),
+    listProjectOptions(orgId),
+  ]);
+  if (materials.error) return fail(dbErrorMessage(materials.error));
+  if (suppliers.error) return fail(dbErrorMessage(suppliers.error));
+
+  return ok(
+    resolveOpeningSheet(kind, matrix, {
+      materials: materials.data.map((m) => ({ id: m.id, name: m.name, code: m.code })),
+      suppliers: suppliers.data.map((s) => ({ id: s.id, name: s.name, taxId: s.tax_id })),
+      accounts: accounts.map((a) => ({ id: a.id, name: a.name, currency: a.currency })),
+      // Подпись объекта — «код — название»; код нужен отдельно.
+      projects: projects.map((p) => ({ id: p.id, code: p.label.split(" — ")[0] ?? "" })),
+    }),
+  );
 }

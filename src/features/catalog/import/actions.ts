@@ -9,16 +9,19 @@ import { hasPermission, type OrgAccess } from "@/lib/auth/access-model";
 import { getCurrentUser } from "@/lib/auth/session";
 import { rateLimit, tooManyMessage } from "@/lib/security/rate-limit";
 import { createClient } from "@/lib/supabase/server";
+import { selectAll } from "@/lib/supabase/select-all";
 
 import {
   IMPORT_KINDS,
+  IMPORT_PERMISSION,
   isImportKind,
   MAX_IMPORT_BYTES,
   MAX_IMPORT_ROWS,
   type ImportKind,
 } from "./columns";
-import { field, parseSheet, type ImportRow, type RowError } from "./parse";
+import { field, parseSheet, type RowError } from "./parse";
 import { readFirstSheet } from "./read-xlsx";
+import { importKey, norm, validateRow, type ImportLookups } from "./validate";
 
 export type PreviewRow = {
   row: number;
@@ -28,10 +31,8 @@ export type PreviewRow = {
 };
 export type Preview = { kind: ImportKind; rows: PreviewRow[]; fileErrors: RowError[] };
 
-const norm = (s: string | null | undefined) => (s ?? "").trim().replace(/\s+/g, " ").toLowerCase();
-
 function canImport(org: OrgAccess, kind: ImportKind): boolean {
-  return hasPermission(org, kind === "crews" ? "crews.manage_all" : "catalog.manage");
+  return hasPermission(org, IMPORT_PERMISSION[kind]);
 }
 
 async function guard(
@@ -44,6 +45,132 @@ async function guard(
   const limit = await rateLimit([{ name: "import_user", value: user?.id ?? "anonymous" }]);
   if (!limit.ok) return { ok: false, error: tooManyMessage(limit.retryAfterSec) };
   return { ok: true, org };
+}
+
+type Db = Awaited<ReturnType<typeof createClient>>;
+type Table =
+  | "materials"
+  | "suppliers"
+  | "crews"
+  | "units_of_measure"
+  | "expense_categories"
+  | "work_stages"
+  | "services"
+  | "work_rates"
+  | "projects";
+type Rec = Record<string, string | null>;
+
+/** Все строки таблицы организации (полная загрузка, BR-33): `columns` — через запятую. */
+async function fetchAll(db: Db, table: Table, columns: string, orgId: string): Promise<Rec[]> {
+  const res = await selectAll<Rec>(
+    (from, to) =>
+      db
+        .from(table)
+        .select(columns, { count: "exact" })
+        .eq("organization_id", orgId)
+        .order("id")
+        .range(from, to) as unknown as PromiseLike<{
+        data: Rec[] | null;
+        error: { message: string } | null;
+        count: number | null;
+      }>,
+  );
+  if (res.error) throw new Error(res.error.message);
+  return res.data;
+}
+
+/** Справочники, на которые ссылаются строки импорта (единицы, бригады, объекты, прорабы). */
+async function loadLookups(db: Db, orgId: string, kind: ImportKind): Promise<ImportLookups> {
+  const lookups: ImportLookups = {
+    unitCodes: new Set(),
+    crewNames: new Set(),
+    projectCodes: new Set(),
+    foremanEmails: new Set(),
+  };
+  const tasks: Promise<void>[] = [];
+  if (kind === "materials" || kind === "services" || kind === "rates")
+    tasks.push(
+      fetchAll(db, "units_of_measure", "id, code", orgId).then((rows) =>
+        rows.forEach((u) => lookups.unitCodes.add(norm(u.code))),
+      ),
+    );
+  if (kind === "rates")
+    tasks.push(
+      fetchAll(db, "crews", "id, name", orgId).then((rows) =>
+        rows.forEach((c) => lookups.crewNames.add(norm(c.name))),
+      ),
+      fetchAll(db, "projects", "id, code", orgId).then((rows) =>
+        rows.forEach((p) => lookups.projectCodes.add(norm(p.code))),
+      ),
+    );
+  if (kind === "crews")
+    tasks.push(
+      (async () => {
+        const res = await selectAll((from, to) =>
+          db
+            .from("organization_members")
+            .select("id, email, is_active, member_roles(roles(code))", { count: "exact" })
+            .eq("organization_id", orgId)
+            .order("id")
+            .range(from, to),
+        );
+        if (res.error) throw new Error(res.error.message);
+        for (const m of res.data)
+          if (m.is_active && m.member_roles.some((mr) => mr.roles?.code === "foreman"))
+            lookups.foremanEmails.add(norm(m.email));
+      })(),
+    );
+  await Promise.all(tasks);
+  return lookups;
+}
+
+/** Ключи уже существующих строк (в формате importKey) — чтобы пометить «Уже есть». */
+async function loadExistingKeys(db: Db, orgId: string, kind: ImportKind): Promise<Set<string>> {
+  const keys = new Set<string>();
+  switch (kind) {
+    case "materials":
+      for (const m of await fetchAll(db, "materials", "id, name, code", orgId)) {
+        keys.add(`n:${norm(m.name)}`);
+        if (m.code) keys.add(`c:${norm(m.code)}`);
+      }
+      break;
+    case "suppliers":
+      for (const s of await fetchAll(db, "suppliers", "id, name, tax_id", orgId)) {
+        keys.add(`n:${norm(s.name)}`);
+        if (s.tax_id) keys.add(`t:${norm(s.tax_id)}`);
+      }
+      break;
+    case "units":
+      for (const u of await fetchAll(db, "units_of_measure", "id, code", orgId))
+        keys.add(`c:${norm(u.code)}`);
+      break;
+    case "rates": {
+      const [rates, crews, projects] = await Promise.all([
+        fetchAll(db, "work_rates", "id, crew_id, project_id, work_type, valid_from", orgId),
+        fetchAll(db, "crews", "id, name", orgId),
+        fetchAll(db, "projects", "id, code", orgId),
+      ]);
+      const crewName = new Map(crews.map((c) => [c.id, norm(c.name)]));
+      const projectCode = new Map(projects.map((p) => [p.id, norm(p.code)]));
+      for (const w of rates)
+        keys.add(
+          `r:${crewName.get(w.crew_id) ?? ""}|${w.project_id ? (projectCode.get(w.project_id) ?? "") : ""}|${norm(w.work_type)}|${w.valid_from}`,
+        );
+      break;
+    }
+    default: {
+      const table = (
+        {
+          crews: "crews",
+          expense_categories: "expense_categories",
+          stages: "work_stages",
+          services: "services",
+        } as const
+      )[kind];
+      for (const r of await fetchAll(db, table, "id, name", orgId)) keys.add(`n:${norm(r.name)}`);
+    }
+  }
+  return keys;
 }
 
 /**
@@ -76,69 +203,21 @@ export async function previewImport(formData: FormData): Promise<ActionResult<Pr
   for (const e of errors) rowErrors.set(e.row, [...(rowErrors.get(e.row) ?? []), e.message]);
   const addError = (row: number, m: string) =>
     rowErrors.set(row, [...(rowErrors.get(row) ?? []), m]);
-  const exists = new Set<number>();
 
-  // Ключ сравнения строки — как в БД: код/ИНН, если указан, иначе название.
-  const keyOf = (r: ImportRow) =>
-    kind === "materials" && field(r, "code")
-      ? `c:${norm(field(r, "code"))}`
-      : kind === "suppliers" && field(r, "tax_id")
-        ? `t:${norm(field(r, "tax_id"))}`
-        : `n:${norm(field(r, "name"))}`;
+  // Повторы внутри файла — по ключу сравнения (тот же, что в БД).
   const seen = new Map<string, number>();
   for (const r of rows) {
-    if (!field(r, "name")) continue;
-    const k = keyOf(r);
+    const k = importKey(kind, r);
     if (seen.has(k)) addError(r.row, `повтор строки ${seen.get(k)}`);
     else seen.set(k, r.row);
   }
 
-  if (kind === "materials") {
-    const [{ data: units }, { data: mats }] = await Promise.all([
-      supabase.from("units_of_measure").select("code").eq("organization_id", orgId),
-      supabase.from("materials").select("name, code").eq("organization_id", orgId),
-    ]);
-    const unitCodes = new Set((units ?? []).map((u) => norm(u.code)));
-    const keys = new Set(
-      (mats ?? []).flatMap((m) => [`n:${norm(m.name)}`, ...(m.code ? [`c:${norm(m.code)}`] : [])]),
-    );
-    for (const r of rows) {
-      if (field(r, "unit_code") && !unitCodes.has(norm(field(r, "unit_code"))))
-        addError(r.row, `неизвестная единица «${field(r, "unit_code")}»`);
-      if (keys.has(keyOf(r))) exists.add(r.row);
-    }
-  } else if (kind === "suppliers") {
-    const { data } = await supabase
-      .from("suppliers")
-      .select("name, tax_id")
-      .eq("organization_id", orgId);
-    const keys = new Set(
-      (data ?? []).flatMap((s) => [
-        `n:${norm(s.name)}`,
-        ...(s.tax_id ? [`t:${norm(s.tax_id)}`] : []),
-      ]),
-    );
-    for (const r of rows) if (keys.has(keyOf(r))) exists.add(r.row);
-  } else {
-    const [{ data: crews }, { data: members }] = await Promise.all([
-      supabase.from("crews").select("name").eq("organization_id", orgId),
-      supabase
-        .from("organization_members")
-        .select("email, is_active, member_roles(roles(code))")
-        .eq("organization_id", orgId),
-    ]);
-    const names = new Set((crews ?? []).map((c) => `n:${norm(c.name)}`));
-    const foremen = new Set(
-      (members ?? [])
-        .filter((m) => m.is_active && m.member_roles.some((mr) => mr.roles?.code === "foreman"))
-        .map((m) => norm(m.email)),
-    );
-    for (const r of rows) {
-      if (field(r, "foreman_email") && !foremen.has(norm(field(r, "foreman_email")))) {
-        addError(r.row, `прораб ${field(r, "foreman_email")} не найден среди активных прорабов`);
-      }
-      if (names.has(keyOf(r))) exists.add(r.row);
-    }
+  const lookups = await loadLookups(supabase, orgId, kind);
+  const existing = await loadExistingKeys(supabase, orgId, kind);
+  const exists = new Set<number>();
+  for (const r of rows) {
+    for (const m of validateRow(kind, r, lookups)) addError(r.row, m);
+    if (existing.has(importKey(kind, r))) exists.add(r.row);
   }
 
   return ok({
@@ -157,7 +236,7 @@ export async function previewImport(formData: FormData): Promise<ActionResult<Pr
 }
 
 const runSchema = z.object({
-  kind: z.enum(["materials", "suppliers", "crews"]),
+  kind: z.enum(Object.keys(IMPORT_KINDS) as [ImportKind, ...ImportKind[]]),
   key: z.uuid(),
   mode: z.enum(["skip", "update"]),
   rows: z
@@ -205,5 +284,6 @@ export async function runImport(
   }
   revalidatePath("/catalog");
   revalidatePath("/crews", "layout");
+  revalidatePath("/warehouse", "layout");
   return ok(data as { created: number; updated: number; skipped: number });
 }

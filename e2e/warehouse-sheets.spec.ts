@@ -91,10 +91,12 @@ test("склад таблицами: приход → расход → норм�
   // Расход показывает остаток норматива −10; отчёт — перерасход и остаток 70.
   await wh.goto(`${base}/outgoing`);
   await expect(wh.locator("tbody tr:not([data-entry])").first()).toContainText(/[-−]10/);
-  await wh.goto(`${base}/report`);
+  // Д-106: отчёт — вкладки «Приход» (по умолчанию), «Расход», «Остаток».
+  await wh.goto(`${base}/report?view=outgoing`);
   await expect(wh.getByRole("row", { name: new RegExp(`${fx.cement}.*Кладка`) })).toContainText(
     "Перерасход",
   );
+  await wh.goto(`${base}/report?view=balance`);
   await expect(
     wh
       .getByRole("row", { name: new RegExp(fx.cement) })

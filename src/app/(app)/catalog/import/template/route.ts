@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 
-import { IMPORT_KINDS, isImportKind } from "@/features/catalog/import/columns";
+import { IMPORT_KINDS, IMPORT_PERMISSION, isImportKind } from "@/features/catalog/import/columns";
 import { getCurrentOrg } from "@/lib/auth/access";
 import { hasPermission } from "@/lib/auth/access-model";
 
@@ -9,7 +9,7 @@ export async function GET(request: Request) {
   const kind = new URL(request.url).searchParams.get("kind");
   if (!isImportKind(kind)) return new Response("Неизвестный справочник", { status: 404 });
   const org = await getCurrentOrg();
-  if (!org || !hasPermission(org, kind === "crews" ? "crews.manage_all" : "catalog.manage")) {
+  if (!org || !hasPermission(org, IMPORT_PERMISSION[kind])) {
     return new Response("Недостаточно прав", { status: 403 });
   }
   const def = IMPORT_KINDS[kind];

@@ -163,7 +163,7 @@ export function ImportWizard({ kind }: { kind: ImportKind }) {
               </tbody>
             </table>
           </div>
-          {existing > 0 ? (
+          {existing > 0 && def.updatable ? (
             <fieldset className="flex flex-col gap-1 text-sm">
               <legend className="font-medium">Записи, которые уже есть</legend>
               <label className="flex items-center gap-2">
@@ -185,6 +185,11 @@ export function ImportWizard({ kind }: { kind: ImportKind }) {
                 Обновить данными из файла (пустые ячейки не затирают заполненное)
               </label>
             </fieldset>
+          ) : null}
+          {existing > 0 && !def.updatable ? (
+            <p className="text-sm text-muted-foreground">
+              Строки со статусом «Уже есть» не меняются: по ним могут быть документы.
+            </p>
           ) : null}
           <div className="flex gap-2">
             <Button

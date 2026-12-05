@@ -4312,6 +4312,7 @@ export type Database = {
           stage_id: string;
         }[];
       };
+      onboarding_status: { Args: { p_org: string }; Returns: Json };
       post_cash_transaction: {
         Args: { p_id: string; p_key: string };
         Returns: Json;

@@ -1,4 +1,4 @@
-import { IMPORT_KINDS, MAX_IMPORT_ROWS, type ImportKind } from "./columns";
+import { IMPORT_KINDS, MAX_IMPORT_ROWS, type ImportColumn, type ImportKind } from "./columns";
 
 /** Значение ячейки после чтения файла: строка, число, дата, логическое или пусто. */
 export type Cell = string | number | boolean | Date | null;
@@ -10,7 +10,7 @@ export type RowError = { row: number; message: string };
 
 const norm = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
 
-function cellText(v: Cell): string {
+export function cellText(v: Cell): string {
   if (v === null) return "";
   if (v instanceof Date) return Number.isNaN(v.getTime()) ? "" : v.toISOString().slice(0, 10);
   if (typeof v === "number") return Number.isInteger(v) ? String(v) : String(v);
@@ -25,7 +25,14 @@ export function parseSheet(
   kind: ImportKind,
   matrix: Cell[][],
 ): { rows: ImportRow[]; errors: RowError[] } {
-  const columns = IMPORT_KINDS[kind].columns;
+  return parseTable(IMPORT_KINDS[kind].columns, matrix);
+}
+
+/** То же для любого набора колонок (импорт справочников и «Ввод остатков»). */
+export function parseTable(
+  columns: ImportColumn[],
+  matrix: Cell[][],
+): { rows: ImportRow[]; errors: RowError[] } {
   const headerIndex = matrix.findIndex((r) => r.some((c) => cellText(c) !== ""));
   if (headerIndex < 0) return { rows: [], errors: [{ row: 1, message: "Файл пустой" }] };
 

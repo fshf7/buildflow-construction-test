@@ -3,7 +3,12 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { PageHeader } from "@/components/page-header";
-import { IMPORT_KINDS, isImportKind, type ImportKind } from "@/features/catalog/import/columns";
+import {
+  IMPORT_KINDS,
+  IMPORT_PERMISSION,
+  isImportKind,
+  type ImportKind,
+} from "@/features/catalog/import/columns";
 import { ImportWizard } from "@/features/catalog/import/import-wizard";
 import { requireOrg } from "@/lib/auth/access";
 import { hasPermission } from "@/lib/auth/access-model";
@@ -14,7 +19,7 @@ export const metadata: Metadata = { title: "Импорт справочнико�
 export default async function CatalogImportPage({ searchParams }: PageProps<"/catalog/import">) {
   const org = await requireOrg();
   const allowed = (Object.keys(IMPORT_KINDS) as ImportKind[]).filter((k) =>
-    hasPermission(org, k === "crews" ? "crews.manage_all" : "catalog.manage"),
+    hasPermission(org, IMPORT_PERMISSION[k]),
   );
   if (allowed.length === 0) redirect("/no-access?reason=forbidden");
   const { kind: raw } = await searchParams;
@@ -24,7 +29,7 @@ export default async function CatalogImportPage({ searchParams }: PageProps<"/ca
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
       <PageHeader
         title="Импорт из Excel"
-        description="Перенос справочников из таблиц: материалы, поставщики, бригады. Цены не импортируются."
+        description="Перенос справочников из таблиц: материалы, поставщики, бригады, единицы, категории затрат, этапы, услуги и договорные тарифы."
       />
       <nav aria-label="Справочник" className="flex gap-1 overflow-x-auto border-b">
         {allowed.map((k) => (

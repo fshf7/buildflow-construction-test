@@ -12,6 +12,8 @@ import { Label } from "@/components/ui/label";
 import { useDocumentId } from "@/lib/idempotency";
 
 import { saveOpening } from "../actions";
+import type { OpeningLine } from "../import";
+import { OpeningImport } from "./opening-import";
 import { OPENING_KIND_LABELS, type OpeningInput, type OpeningKind } from "../schemas";
 
 type Opt = { id: string; label: string };
@@ -49,6 +51,12 @@ export function OpeningEditor({
   const [lines, setLines] = useState<Line[]>(initial?.lines.length ? initial.lines : [EMPTY[kind]]);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  // Строки из Excel: пустые строки формы заменяются, заполненные остаются.
+  const isBlank = (l: Line) =>
+    !(l.materialId || l.accountId || l.supplierId || l.quantity || l.amount);
+  const applyImported = (imported: OpeningLine[]) =>
+    setLines((ls) => [...ls.filter((l) => !isBlank(l)), ...imported]);
 
   const set = (i: number, key: string, value: string) =>
     setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [key]: value } : l)));
@@ -103,6 +111,8 @@ export function OpeningEditor({
           </div>
         ) : null}
       </div>
+
+      <OpeningImport kind={kind} onApply={applyImported} />
 
       <ul className="flex flex-col gap-2">
         {lines.map((l, i) => (
