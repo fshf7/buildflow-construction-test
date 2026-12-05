@@ -9,6 +9,8 @@ import { createClient } from "@/lib/supabase/server";
 import { readFirstSheet } from "@/features/catalog/import/read-xlsx";
 import { listAccounts } from "@/features/finance/queries";
 import { listProjectOptions } from "@/features/shared/lookups";
+import { getCurrentUser } from "@/lib/auth/session";
+import { rateLimit, tooManyMessage } from "@/lib/security/rate-limit";
 import { selectAll } from "@/lib/supabase/select-all";
 
 import { resolveOpeningSheet, type OpeningImportResult } from "./import";
@@ -106,6 +108,10 @@ export async function previewOpeningImport(
 ): Promise<ActionResult<OpeningImportResult>> {
   const auth = await authorize("opening_balances.manage");
   if (!auth.ok) return fail(auth.error);
+  // Разбор файла — тяжёлая операция: тот же лимит, что у импорта справочников.
+  const user = await getCurrentUser();
+  const limit = await rateLimit([{ name: "import_user", value: user?.id ?? "anonymous" }]);
+  if (!limit.ok) return fail(tooManyMessage(limit.retryAfterSec));
   const kind = formData.get("kind");
   const file = formData.get("file");
   if (kind !== "STOCK" && kind !== "CASH" && kind !== "PAYABLES")

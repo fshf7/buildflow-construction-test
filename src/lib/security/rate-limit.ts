@@ -14,7 +14,8 @@ export const LIMITS = {
   reset_email: [3, 60 * 60],
   export_user: [30, 10 * 60],
   upload_user: [60, 10 * 60],
-  import_user: [10, 60 * 60],
+  // Запуск организации: 8 справочников и 3 вида остатков по 2–3 обращения (проверка файла + импорт).
+  import_user: [60, 60 * 60],
   health_ip: [120, 60],
 } as const satisfies Record<string, readonly [number, number]>;
 
