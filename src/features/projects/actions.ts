@@ -8,11 +8,21 @@ import { authorize } from "@/lib/auth/guard";
 import { emptyToNull } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 
-import { blockSchema, floorSchema, projectSchema, updateProjectSchema } from "./schemas";
+import {
+  blockSchema,
+  floorSchema,
+  projectMembersSchema,
+  projectSchema,
+  updateProjectSchema,
+} from "./schemas";
 
-/** Создание объекта. Автор становится участником объекта, склад создаётся автоматически (триггер, Д-22/Д-28). */
+/**
+ * Создание объекта — только с правом projects.create (администратор, владелец; управляющий
+ * объекты не создаёт). Автор становится участником объекта, склад создаётся автоматически
+ * (триггер, Д-22/Д-28).
+ */
 export async function createProject(input: unknown): Promise<ActionResult> {
-  const auth = await authorize("projects.manage");
+  const auth = await authorize("projects.create");
   if (!auth.ok) return fail(auth.error);
   const parsed = projectSchema.safeParse(input);
   if (!parsed.success) return fail("Проверьте поля формы");
@@ -139,5 +149,24 @@ export async function deleteStructureItem(
   if (data.length === 0) return fail("Недостаточно прав для этого объекта");
 
   revalidatePath(`/projects/${projectId}`);
+  return ok();
+}
+
+/** Назначение людей на объект: полная замена списка участников (право projects.assign). */
+export async function setProjectMembers(input: unknown): Promise<ActionResult> {
+  const auth = await authorize("projects.assign");
+  if (!auth.ok) return fail(auth.error);
+  const parsed = projectMembersSchema.safeParse(input);
+  if (!parsed.success) return fail("Проверьте список участников");
+
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("set_project_members", {
+    p_project_id: parsed.data.projectId,
+    p_member_ids: parsed.data.memberIds,
+  });
+  if (error) return fail(dbErrorMessage(error));
+
+  revalidatePath(`/projects/${parsed.data.projectId}`);
+  revalidatePath("/projects");
   return ok();
 }

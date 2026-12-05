@@ -43,3 +43,9 @@ export const floorSchema = z.object({
   name: z.string().trim().min(1, { error: "Название этажа" }).max(100),
 });
 export type FloorInput = z.infer<typeof floorSchema>;
+
+export const projectMembersSchema = z.object({
+  projectId: z.uuid(),
+  memberIds: z.array(z.uuid()).max(500),
+});
+export type ProjectMembersInput = z.infer<typeof projectMembersSchema>;

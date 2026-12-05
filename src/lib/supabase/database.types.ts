@@ -4832,6 +4832,10 @@ export type Database = {
         Args: { p_member_id: string; p_role_codes: string[] };
         Returns: undefined;
       };
+      set_project_members: {
+        Args: { p_member_ids: string[]; p_project_id: string };
+        Returns: undefined;
+      };
       start_purchase_review: {
         Args: { p_id: string; p_key: string };
         Returns: Json;

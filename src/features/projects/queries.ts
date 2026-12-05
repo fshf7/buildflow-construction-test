@@ -3,6 +3,7 @@ import "server-only";
 import { cache } from "react";
 import { z } from "zod";
 
+import { isRoleCode, type RoleCode } from "@/lib/auth/permissions";
 import { createClient } from "@/lib/supabase/server";
 
 export type ProjectListRow = {
@@ -108,3 +109,45 @@ export const getProjectHeader = cache(async (id: string): Promise<ProjectHeader 
       }
     : null;
 });
+
+export type ProjectParticipant = {
+  id: string;
+  fullName: string;
+  roles: RoleCode[];
+  /** Видит все объекты по настройке доступа — на объект отдельно не назначается. */
+  allProjects: boolean;
+  /** Назначен на этот объект явно. */
+  assigned: boolean;
+};
+
+/** Активные участники организации и их назначение на объект. Читают все (RLS: участники видят коллег). */
+export async function listProjectParticipants(
+  orgId: string,
+  projectId: string,
+): Promise<ProjectParticipant[]> {
+  const supabase = await createClient();
+  const [{ data: members, error }, { data: assigned, error: aError }] = await Promise.all([
+    supabase
+      .from("organization_members")
+      .select("id, full_name, all_projects, member_roles(roles(code))")
+      .eq("organization_id", orgId)
+      .eq("is_active", true)
+      .order("full_name"),
+    supabase
+      .from("project_members")
+      .select("member_id")
+      .eq("organization_id", orgId)
+      .eq("project_id", projectId),
+  ]);
+  if (error || aError) throw new Error((error ?? aError)!.message);
+  const assignedIds = new Set(assigned.map((a) => a.member_id));
+  return members.map((m) => ({
+    id: m.id,
+    fullName: m.full_name,
+    roles: m.member_roles
+      .map((mr) => mr.roles?.code)
+      .filter((c): c is RoleCode => typeof c === "string" && isRoleCode(c)),
+    allProjects: m.all_projects,
+    assigned: assignedIds.has(m.id),
+  }));
+}

@@ -6,6 +6,8 @@
 export const PERMISSIONS = [
   "projects.view",
   "projects.manage",
+  "projects.create",
+  "projects.assign",
   "members.manage",
   "catalog.manage",
   "purchase_requests.view",

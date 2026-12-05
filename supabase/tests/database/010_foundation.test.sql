@@ -87,19 +87,26 @@ select throws_ok(
 select pg_temp.logout();
 
 -- -------------------------------------------------------------------------------------
--- Объекты: создание управляющим, автоназначение, склад (Д-22, Д-28)
+-- Объекты: создание администратором, автоназначение создателя, склад, назначение управляющего (Д-22, Д-28)
 -- -------------------------------------------------------------------------------------
-select pg_temp.login((select v from ids where k='pm'));
+select pg_temp.login((select v from ids where k='admin_a'), 'aal2');
 insert into public.projects (organization_id, code, name)
   values ((select v from ids where k='org_a'), 'P1', 'ЖК Восток');
 insert into ids select 'p1', id from public.projects where code = 'P1';
 
 -- 6–8
-select is((select count(*)::int from public.projects), 1, 'управляющий видит созданный им объект');
+select is((select count(*)::int from public.projects), 1, 'администратор видит созданный им объект');
 select is((select count(*)::int from public.warehouses where project_id = (select v from ids where k='p1')),
   1, 'у объекта автоматически создан склад');
 select is((select count(*)::int from public.project_members
            where project_id = (select v from ids where k='p1')), 1, 'создатель стал участником объекта');
+
+-- Управляющего на объект назначает администратор (set_project_members), сам он объекты не создаёт.
+select public.set_project_members((select v from ids where k='p1'),
+  array[(select id from public.organization_members where user_id = (select v from ids where k='admin_a')),
+        (select id from public.organization_members where user_id = (select v from ids where k='pm'))]);
+select pg_temp.logout();
+select pg_temp.login((select v from ids where k='pm'));
 
 -- 9. created_by нельзя подменить (Д-14)
 insert into public.blocks (organization_id, project_id, name, created_by)
@@ -235,7 +242,7 @@ select pg_temp.logout();
 -- -------------------------------------------------------------------------------------
 -- 30. изменения пишутся в audit_logs
 select ok(exists (select 1 from public.audit_logs where table_name = 'projects' and action = 'INSERT'
-                  and actor_id = (select v from ids where k='pm')),
+                  and actor_id = (select v from ids where k='admin_a')),
   'создание объекта записано в аудит с автором');
 -- 31. склад аудит не читает
 select pg_temp.login((select v from ids where k='wh'));

@@ -57,6 +57,7 @@ function detailedMessage(message: string, details: string | null | undefined): s
 /** Коды BF_* из Postgres-функций → сообщения на русском. */
 const BF_MESSAGES: Record<string, string> = {
   BF_FORBIDDEN: "Недостаточно прав для этого действия",
+  BF_MEMBER_INVALID: "Назначать можно только активных участников своей организации",
   BF_LAST_ADMIN: "В организации должен остаться хотя бы один активный администратор",
   BF_ROLE_REQUIRED: "Выберите хотя бы одну роль",
   BF_UNKNOWN_ROLE: "Неизвестная роль",

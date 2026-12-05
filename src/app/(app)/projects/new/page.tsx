@@ -7,7 +7,7 @@ import { requirePermission } from "@/lib/auth/access";
 export const metadata: Metadata = { title: "Новый объект" };
 
 export default async function NewProjectPage() {
-  await requirePermission("projects.manage");
+  await requirePermission("projects.create");
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6">
       <PageHeader title="Новый объект" description="Склад объекта создастся автоматически." />

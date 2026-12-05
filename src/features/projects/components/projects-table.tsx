@@ -44,12 +44,12 @@ const columns = helper.columns([
   }),
 ]);
 
-export function ProjectsTable({ projects }: { projects: ProjectListRow[] }) {
-  return (
-    <DataTable
-      columns={columns}
-      data={projects}
-      empty="Объектов пока нет или они вам не назначены"
-    />
-  );
+export function ProjectsTable({
+  projects,
+  empty = "Объектов пока нет или они вам не назначены",
+}: {
+  projects: ProjectListRow[];
+  empty?: string;
+}) {
+  return <DataTable columns={columns} data={projects} empty={empty} />;
 }
