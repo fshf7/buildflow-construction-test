@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
+import { selectAll } from "@/lib/supabase/select-all";
 
 export type ExpenseCategoryRow = {
   id: string;
@@ -69,13 +70,16 @@ export type ServiceRow = {
 /** Услуги (Д-100): кран, экскаватор, питание … */
 export async function listServices(orgId: string, activeOnly = false): Promise<ServiceRow[]> {
   const supabase = await createClient();
-  let q = supabase
-    .from("services")
-    .select("id, name, unit_id, is_active, units_of_measure(code)")
-    .eq("organization_id", orgId)
-    .order("name");
-  if (activeOnly) q = q.eq("is_active", true);
-  const { data, error } = await q;
+  const { data, error } = await selectAll((from, to) => {
+    let q = supabase
+      .from("services")
+      .select("id, name, unit_id, is_active, units_of_measure(code)", { count: "exact" })
+      .eq("organization_id", orgId)
+      .order("name")
+      .order("id");
+    if (activeOnly) q = q.eq("is_active", true);
+    return q.range(from, to);
+  });
   if (error) throw new Error(error.message);
   return data.map((s) => ({
     id: s.id,
@@ -119,12 +123,18 @@ export async function listUnits(orgId: string): Promise<UnitRow[]> {
 
 export async function listMaterials(orgId: string): Promise<MaterialRow[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("materials")
-    .select("id, code, name, unit_id, category, is_active, units_of_measure(code)")
-    .eq("organization_id", orgId)
-    .order("is_active", { ascending: false })
-    .order("name");
+  const { data, error } = await selectAll((from, to) =>
+    supabase
+      .from("materials")
+      .select("id, code, name, unit_id, category, is_active, units_of_measure(code)", {
+        count: "exact",
+      })
+      .eq("organization_id", orgId)
+      .order("is_active", { ascending: false })
+      .order("name")
+      .order("id")
+      .range(from, to),
+  );
   if (error) throw new Error(error.message);
   return data.map((m) => ({
     id: m.id,
@@ -139,12 +149,16 @@ export async function listMaterials(orgId: string): Promise<MaterialRow[]> {
 
 export async function listSuppliers(orgId: string): Promise<SupplierRow[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("suppliers")
-    .select("id, name, tax_id, phone, contact_person, address, is_active")
-    .eq("organization_id", orgId)
-    .order("is_active", { ascending: false })
-    .order("name");
+  const { data, error } = await selectAll((from, to) =>
+    supabase
+      .from("suppliers")
+      .select("id, name, tax_id, phone, contact_person, address, is_active", { count: "exact" })
+      .eq("organization_id", orgId)
+      .order("is_active", { ascending: false })
+      .order("name")
+      .order("id")
+      .range(from, to),
+  );
   if (error) throw new Error(error.message);
   return data.map((s) => ({
     id: s.id,

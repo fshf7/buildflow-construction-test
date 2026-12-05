@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
+import { selectAll } from "@/lib/supabase/select-all";
 
 import type { WorkRate } from "./rates";
 
@@ -17,16 +18,20 @@ export type RateRow = WorkRate & { projectLabel: string | null; note: string | n
 /** Тарифы, видимые пользователю (RLS: crews.view и доступ к объекту тарифа). */
 export async function listRates(orgId: string, crewId?: string): Promise<RateRow[]> {
   const supabase = await createClient();
-  let q = supabase
-    .from("work_rates")
-    .select(
-      "id, crew_id, project_id, work_type, unit_id, rate, currency, valid_from, note, units_of_measure(code), projects(code, name)",
-    )
-    .eq("organization_id", orgId)
-    .order("work_type")
-    .order("valid_from", { ascending: false });
-  if (crewId) q = q.eq("crew_id", crewId);
-  const { data, error } = await q;
+  const { data, error } = await selectAll((from, to) => {
+    let q = supabase
+      .from("work_rates")
+      .select(
+        "id, crew_id, project_id, work_type, unit_id, rate, currency, valid_from, note, units_of_measure(code), projects(code, name)",
+        { count: "exact" },
+      )
+      .eq("organization_id", orgId)
+      .order("work_type")
+      .order("valid_from", { ascending: false })
+      .order("id");
+    if (crewId) q = q.eq("crew_id", crewId);
+    return q.range(from, to);
+  });
   if (error) throw new Error(error.message);
   return data.map((r) => ({
     id: r.id,

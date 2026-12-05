@@ -2,6 +2,7 @@ import "server-only";
 
 import { objectHref } from "@/lib/routes";
 import { createClient } from "@/lib/supabase/server";
+import { selectAll, selectAllIn } from "@/lib/supabase/select-all";
 
 import type {
   CashCategory,
@@ -100,20 +101,24 @@ export async function listPayables(
   },
 ): Promise<PayableRow[]> {
   const supabase = await createClient();
-  let q = supabase
-    .from("payables")
-    .select(
-      "id, supplier_id, crew_id, project_id, amount, paid_amount, currency, status, due_date, created_at, source_doc_type, source_doc_id, basis, suppliers(name), crews(name), projects(code, name)",
-    )
-    .eq("organization_id", orgId)
-    .eq("counterparty_kind", f.kind ?? "SUPPLIER")
-    .order("created_at");
-  if (f.supplier) q = q.eq("supplier_id", f.supplier);
-  if (f.crew) q = q.eq("crew_id", f.crew);
-  if (f.project === null) q = q.is("project_id", null);
-  else if (f.project) q = q.eq("project_id", f.project);
-  if (f.openOnly) q = q.in("status", ["OPEN", "PARTIALLY_PAID"]);
-  const { data, error } = await q;
+  const { data, error } = await selectAll((from, to) => {
+    let q = supabase
+      .from("payables")
+      .select(
+        "id, supplier_id, crew_id, project_id, amount, paid_amount, currency, status, due_date, created_at, source_doc_type, source_doc_id, basis, suppliers(name), crews(name), projects(code, name)",
+        { count: "exact" },
+      )
+      .eq("organization_id", orgId)
+      .eq("counterparty_kind", f.kind ?? "SUPPLIER")
+      .order("created_at")
+      .order("id");
+    if (f.supplier) q = q.eq("supplier_id", f.supplier);
+    if (f.crew) q = q.eq("crew_id", f.crew);
+    if (f.project === null) q = q.is("project_id", null);
+    else if (f.project) q = q.eq("project_id", f.project);
+    if (f.openOnly) q = q.in("status", ["OPEN", "PARTIALLY_PAID"]);
+    return q.range(from, to);
+  });
   if (error) throw new Error(error.message);
 
   const invoiceIds = data
@@ -121,10 +126,17 @@ export async function listPayables(
     .map((p) => p.source_doc_id);
   const invoices = new Map<string, { number: string | null; description: string | null }>();
   if (invoiceIds.length > 0) {
-    const { data: inv } = await supabase
-      .from("supplier_invoices")
-      .select("id, number, supplier_invoice_items(line_no, description, materials(name))")
-      .in("id", invoiceIds);
+    const { data: inv, error: invError } = await selectAllIn(invoiceIds, (chunk, from, to) =>
+      supabase
+        .from("supplier_invoices")
+        .select("id, number, supplier_invoice_items(line_no, description, materials(name))", {
+          count: "exact",
+        })
+        .in("id", chunk)
+        .order("id")
+        .range(from, to),
+    );
+    if (invError) throw new Error(invError.message);
     // Д-97: основание — номер и наименование строки затрат (у старых накладных — «и ещё N»).
     for (const i of inv ?? []) {
       const items = [...i.supplier_invoice_items].sort((a, b) => a.line_no - b.line_no);
@@ -228,12 +240,23 @@ export type PaymentRow = {
 export async function listPayments(payableIds: string[]): Promise<PaymentRow[]> {
   if (payableIds.length === 0) return [];
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("payments")
-    .select("id, payable_id, number, doc_date, amount, currency, cash_transaction_id")
-    .in("payable_id", payableIds)
-    .order("posted_at");
+  const { data: rows, error } = await selectAllIn(payableIds, (chunk, from, to) =>
+    supabase
+      .from("payments")
+      .select(
+        "id, payable_id, number, doc_date, amount, currency, cash_transaction_id, posted_at",
+        {
+          count: "exact",
+        },
+      )
+      .in("payable_id", chunk)
+      .order("posted_at")
+      .order("id")
+      .range(from, to),
+  );
   if (error) throw new Error(error.message);
+  // Пачки идут по очереди, общий порядок — по времени проведения.
+  const data = [...rows].sort((a, b) => (a.posted_at ?? "").localeCompare(b.posted_at ?? ""));
   return data.map((p) => ({
     id: p.id ?? "",
     payableId: p.payable_id,
@@ -269,26 +292,29 @@ export async function listOperations(
   f: OperationsFilter,
 ): Promise<OperationRow[]> {
   const supabase = await createClient();
-  let q = supabase
-    .from("cash_transactions")
-    .select(
-      "id, number, doc_date, direction, kind, category, amount, currency, counterparty_name, basis, status, cash_accounts(name), suppliers(name), crews(name)",
-    )
-    .eq("organization_id", orgId)
-    .order("doc_date", { ascending: false })
-    .order("created_at", { ascending: false })
-    .limit(300);
-  q = project === null ? q.is("project_id", null) : q.eq("project_id", project);
-  if (f.account) q = q.eq("cash_account_id", f.account);
-  if (f.direction) q = q.eq("direction", f.direction);
-  if (f.category) q = q.eq("category", f.category as CashCategory);
-  if (f.status) q = q.eq("status", f.status);
-  if (f.from) q = q.gte("doc_date", f.from);
-  if (f.to) q = q.lte("doc_date", f.to);
-  if (f.q) q = q.ilike("number", `%${f.q}%`);
-  if (f.reversal === "pending")
-    q = q.eq("status", "POSTED").not("reversal_requested_by", "is", null);
-  const { data, error } = await q;
+  const { data, error } = await selectAll((from, to) => {
+    let q = supabase
+      .from("cash_transactions")
+      .select(
+        "id, number, doc_date, direction, kind, category, amount, currency, counterparty_name, basis, status, cash_accounts(name), suppliers(name), crews(name)",
+        { count: "exact" },
+      )
+      .eq("organization_id", orgId)
+      .order("doc_date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false });
+    q = project === null ? q.is("project_id", null) : q.eq("project_id", project);
+    if (f.account) q = q.eq("cash_account_id", f.account);
+    if (f.direction) q = q.eq("direction", f.direction);
+    if (f.category) q = q.eq("category", f.category as CashCategory);
+    if (f.status) q = q.eq("status", f.status);
+    if (f.from) q = q.gte("doc_date", f.from);
+    if (f.to) q = q.lte("doc_date", f.to);
+    if (f.q) q = q.ilike("number", `%${f.q}%`);
+    if (f.reversal === "pending")
+      q = q.eq("status", "POSTED").not("reversal_requested_by", "is", null);
+    return q.range(from, to);
+  });
   if (error) throw new Error(error.message);
   return data.map((t) => ({
     id: t.id,
@@ -392,17 +418,20 @@ export async function listPaymentRequests(
   statuses?: PaymentRequestStatus[],
 ): Promise<PaymentRequestRow[]> {
   const supabase = await createClient();
-  let q = supabase
-    .from("payment_requests")
-    .select(
-      "id, number, doc_date, status, purpose, payee_name, amount, paid_amount, currency, basis, created_by, crews(name)",
-    )
-    .eq("organization_id", orgId)
-    .order("created_at", { ascending: false })
-    .limit(200);
-  q = project === null ? q.is("project_id", null) : q.eq("project_id", project);
-  if (statuses) q = q.in("status", statuses);
-  const { data, error } = await q;
+  const { data, error } = await selectAll((from, to) => {
+    let q = supabase
+      .from("payment_requests")
+      .select(
+        "id, number, doc_date, status, purpose, payee_name, amount, paid_amount, currency, basis, created_by, crews(name)",
+        { count: "exact" },
+      )
+      .eq("organization_id", orgId)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false });
+    q = project === null ? q.is("project_id", null) : q.eq("project_id", project);
+    if (statuses) q = q.in("status", statuses);
+    return q.range(from, to);
+  });
   if (error) throw new Error(error.message);
   return data.map((r) => ({
     id: r.id,

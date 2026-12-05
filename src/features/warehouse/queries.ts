@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
+import { selectAll, selectAllIn } from "@/lib/supabase/select-all";
 
 import type { IssueStatus, ReceiptStatus } from "./labels";
 import type { LedgerDoc, LedgerMovement } from "./ledger";
@@ -11,10 +12,14 @@ export type Balance = { materialId: string; name: string; unit: string; quantity
 
 export async function listBalances(projectId: string): Promise<Balance[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("stock_balances")
-    .select("material_id, quantity, materials(name, units_of_measure(code))")
-    .eq("project_id", projectId);
+  const { data, error } = await selectAll((from, to) =>
+    supabase
+      .from("stock_balances")
+      .select("material_id, quantity, materials(name, units_of_measure(code))", { count: "exact" })
+      .eq("project_id", projectId)
+      .order("material_id")
+      .range(from, to),
+  );
   if (error) throw new Error(error.message);
   return data
     .map((b) => ({
@@ -38,31 +43,42 @@ export type ReceiptTarget = {
 /** Что ждём: заявки в работе и строки с остатком к приёмке. Поставщика склад не указывает (Д-102). */
 export async function listReceiptTargets(projectId: string): Promise<ReceiptTarget[]> {
   const supabase = await createClient();
-  const { data: requests, error } = await supabase
-    .from("purchase_requests")
-    .select("id, number")
-    .eq("project_id", projectId)
-    .in("status", ["ISSUED", "PARTIALLY_RECEIVED", "RECEIVED"])
-    .order("doc_date");
+  const { data: requests, error } = await selectAll((from, to) =>
+    supabase
+      .from("purchase_requests")
+      .select("id, number", { count: "exact" })
+      .eq("project_id", projectId)
+      .in("status", ["ISSUED", "PARTIALLY_RECEIVED", "RECEIVED"])
+      .order("doc_date")
+      .order("id")
+      .range(from, to),
+  );
   if (error) throw new Error(error.message);
   if (requests.length === 0) return [];
 
-  const { data: lines, error: lError } = await supabase
-    .from("purchase_request_fulfillment")
-    .select("purchase_request_id, remaining, material_id, line_no")
-    .in(
-      "purchase_request_id",
-      requests.map((r) => r.id),
-    )
-    .order("line_no");
+  const { data: lines, error: lError } = await selectAllIn(
+    requests.map((r) => r.id),
+    (chunk, from, to) =>
+      supabase
+        .from("purchase_request_fulfillment")
+        .select("purchase_request_id, remaining, material_id, line_no", { count: "exact" })
+        .in("purchase_request_id", chunk)
+        .order("purchase_request_id")
+        .order("line_no")
+        .range(from, to),
+  );
   if (lError) throw new Error(lError.message);
   const materialIds = [
     ...new Set(lines.map((l) => l.material_id).filter((m): m is string => Boolean(m))),
   ];
-  const { data: materials, error: mError } = await supabase
-    .from("materials")
-    .select("id, name, units_of_measure(code)")
-    .in("id", materialIds);
+  const { data: materials, error: mError } = await selectAllIn(materialIds, (chunk, from, to) =>
+    supabase
+      .from("materials")
+      .select("id, name, units_of_measure(code)", { count: "exact" })
+      .in("id", chunk)
+      .order("id")
+      .range(from, to),
+  );
   if (mError) throw new Error(mError.message);
 
   const mat = new Map(materials.map((m) => [m.id, m]));
@@ -147,16 +163,20 @@ export type IssueCard = {
  */
 export async function listIssuesForReturn(projectId: string, q = ""): Promise<IssueCard[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("material_issues")
-    .select(
-      "id, number, doc_date, crews(name, leader_name), blocks(name), floors(name), material_issue_items(quantity, materials(name, units_of_measure(code)), material_return_items(quantity, material_returns(status)))",
-    )
-    .eq("project_id", projectId)
-    .eq("status", "POSTED")
-    .order("doc_date", { ascending: false })
-    .order("posted_at", { ascending: false })
-    .limit(1000);
+  const { data, error } = await selectAll((from, to) =>
+    supabase
+      .from("material_issues")
+      .select(
+        "id, number, doc_date, crews(name, leader_name), blocks(name), floors(name), material_issue_items(quantity, materials(name, units_of_measure(code)), material_return_items(quantity, material_returns(status)))",
+        { count: "exact" },
+      )
+      .eq("project_id", projectId)
+      .eq("status", "POSTED")
+      .order("doc_date", { ascending: false })
+      .order("posted_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to),
+  );
   if (error) throw new Error(error.message);
   const needle = q.trim().toLocaleLowerCase("ru");
   return data
@@ -473,48 +493,66 @@ export async function getMaterialLedgerData(
   materialId: string,
 ): Promise<{ movements: LedgerMovement[]; docs: Map<string, LedgerDoc> }> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("stock_movements")
-    .select(
-      "id, quantity, movement_type, occurred_on, source_doc_type, source_doc_id, reversal_of_id",
-    )
-    .eq("project_id", projectId)
-    .eq("material_id", materialId)
-    .order("created_at", { ascending: false })
-    .order("id", { ascending: false })
-    .limit(500);
+  const { data, error } = await selectAll((from, to) =>
+    supabase
+      .from("stock_movements")
+      .select(
+        "id, quantity, movement_type, occurred_on, source_doc_type, source_doc_id, reversal_of_id",
+        { count: "exact" },
+      )
+      .eq("project_id", projectId)
+      .eq("material_id", materialId)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to),
+  );
   if (error) throw new Error(error.message);
 
   const idsOf = (type: string) => [
     ...new Set(data.filter((m) => m.source_doc_type === type).map((m) => m.source_doc_id)),
   ];
-  const none = { data: [], error: null };
+  // Идентификаторов документов может быть сотни: читаем пачками (адрес запроса ограничен).
   const [receipts, issues, returns, openings] = await Promise.all([
-    idsOf("GOODS_RECEIPT").length
-      ? supabase
-          .from("goods_receipts")
-          .select("id, number, corrects_receipt_id, purchase_requests(number)")
-          .in("id", idsOf("GOODS_RECEIPT"))
-      : none,
-    idsOf("MATERIAL_ISSUE").length
-      ? supabase
-          .from("material_issues")
-          .select(
-            "id, number, replaces_issue_id, crew_id, block_id, crews(name, leader_name), blocks(name), floors(name), work_stages(name)",
-          )
-          .in("id", idsOf("MATERIAL_ISSUE"))
-      : none,
-    idsOf("MATERIAL_RETURN").length
-      ? supabase
-          .from("material_returns")
-          .select(
-            "id, number, crew_id, crews(name, leader_name), material_issues(number, block_id)",
-          )
-          .in("id", idsOf("MATERIAL_RETURN"))
-      : none,
-    idsOf("OPENING_BALANCE").length
-      ? supabase.from("opening_balances").select("id, number").in("id", idsOf("OPENING_BALANCE"))
-      : none,
+    selectAllIn(idsOf("GOODS_RECEIPT"), (chunk, from, to) =>
+      supabase
+        .from("goods_receipts")
+        .select("id, number, corrects_receipt_id, purchase_requests(number)", { count: "exact" })
+        .in("id", chunk)
+        .order("id")
+        .range(from, to),
+    ),
+    selectAllIn(idsOf("MATERIAL_ISSUE"), (chunk, from, to) =>
+      supabase
+        .from("material_issues")
+        .select(
+          "id, number, replaces_issue_id, crew_id, block_id, crews(name, leader_name), blocks(name), floors(name), work_stages(name)",
+          { count: "exact" },
+        )
+        .in("id", chunk)
+        .order("id")
+        .range(from, to),
+    ),
+    selectAllIn(idsOf("MATERIAL_RETURN"), (chunk, from, to) =>
+      supabase
+        .from("material_returns")
+        .select(
+          "id, number, crew_id, crews(name, leader_name), material_issues(number, block_id)",
+          {
+            count: "exact",
+          },
+        )
+        .in("id", chunk)
+        .order("id")
+        .range(from, to),
+    ),
+    selectAllIn(idsOf("OPENING_BALANCE"), (chunk, from, to) =>
+      supabase
+        .from("opening_balances")
+        .select("id, number", { count: "exact" })
+        .in("id", chunk)
+        .order("id")
+        .range(from, to),
+    ),
   ]);
   for (const r of [receipts, issues, returns, openings])
     if (r.error) throw new Error(r.error.message);

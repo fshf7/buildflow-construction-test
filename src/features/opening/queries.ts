@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
+import { selectAll } from "@/lib/supabase/select-all";
 
 import type { OpeningKind } from "./schemas";
 
@@ -16,11 +17,17 @@ export type OpeningRow = {
 
 export async function listOpenings(orgId: string): Promise<OpeningRow[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("opening_balances")
-    .select("id, number, kind, doc_date, status, cancel_reason, projects(code, name)")
-    .eq("organization_id", orgId)
-    .order("created_at", { ascending: false });
+  const { data, error } = await selectAll((from, to) =>
+    supabase
+      .from("opening_balances")
+      .select("id, number, kind, doc_date, status, cancel_reason, projects(code, name)", {
+        count: "exact",
+      })
+      .eq("organization_id", orgId)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to),
+  );
   if (error) throw new Error(error.message);
   return data.map((o) => ({
     id: o.id,

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
+import { selectAll } from "@/lib/supabase/select-all";
 
 import type { WorkActStatus } from "./labels";
 
@@ -30,20 +31,23 @@ export async function listWorkActs(
   userId?: string,
 ): Promise<WorkActRow[]> {
   const supabase = await createClient();
-  let q = supabase
-    .from("work_completion_acts")
-    .select(
-      "id, number, doc_date, status, total_amount, currency, created_by, projects(code, name), crews(name)",
-    )
-    .eq("organization_id", orgId)
-    .order("doc_date", { ascending: false })
-    .order("created_at", { ascending: false })
-    .limit(300);
-  if (f.status) q = q.eq("status", f.status);
-  if (f.project) q = q.eq("project_id", f.project);
-  if (f.crew) q = q.eq("crew_id", f.crew);
-  if (f.mine && userId) q = q.eq("created_by", userId);
-  const { data, error } = await q;
+  const { data, error } = await selectAll((from, to) => {
+    let q = supabase
+      .from("work_completion_acts")
+      .select(
+        "id, number, doc_date, status, total_amount, currency, created_by, projects(code, name), crews(name)",
+        { count: "exact" },
+      )
+      .eq("organization_id", orgId)
+      .order("doc_date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false });
+    if (f.status) q = q.eq("status", f.status);
+    if (f.project) q = q.eq("project_id", f.project);
+    if (f.crew) q = q.eq("crew_id", f.crew);
+    if (f.mine && userId) q = q.eq("created_by", userId);
+    return q.range(from, to);
+  });
   if (error) throw new Error(error.message);
   return data.map((a) => ({
     id: a.id,

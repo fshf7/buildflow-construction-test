@@ -3,6 +3,7 @@ import "server-only";
 import type { Option } from "@/features/shared/lookups";
 import { formatDate } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
+import { selectAll, selectAllIn } from "@/lib/supabase/select-all";
 
 import type { ExpenseRow } from "./expenses";
 import type { InvoiceStatus, RequestStatus } from "./labels";
@@ -24,21 +25,24 @@ export type RequestListRow = {
 /** Список заявок с фильтрами (серверная фильтрация, параметры из URL). Цен и поставщиков в заявке нет (Д-92). */
 export async function listRequests(orgId: string, f: ListFilters): Promise<RequestListRow[]> {
   const supabase = await createClient();
-  let query = supabase
-    .from("purchase_requests")
-    .select(
-      "id, number, doc_date, status, has_discrepancy, projects(code, name), purchase_request_items(id)",
-    )
-    .eq("organization_id", orgId)
-    .order("doc_date", { ascending: false })
-    .order("created_at", { ascending: false })
-    .limit(200);
-  if (f.status) query = query.eq("status", f.status as RequestStatus);
-  if (f.project) query = query.eq("project_id", f.project);
-  if (f.from) query = query.gte("doc_date", f.from);
-  if (f.to) query = query.lte("doc_date", f.to);
-  if (f.q) query = query.ilike("number", `%${f.q}%`);
-  const { data, error } = await query;
+  const { data, error } = await selectAll((from, to) => {
+    let query = supabase
+      .from("purchase_requests")
+      .select(
+        "id, number, doc_date, status, has_discrepancy, projects(code, name), purchase_request_items(id)",
+        { count: "exact" },
+      )
+      .eq("organization_id", orgId)
+      .order("doc_date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false });
+    if (f.status) query = query.eq("status", f.status as RequestStatus);
+    if (f.project) query = query.eq("project_id", f.project);
+    if (f.from) query = query.gte("doc_date", f.from);
+    if (f.to) query = query.lte("doc_date", f.to);
+    if (f.q) query = query.ilike("number", `%${f.q}%`);
+    return query.range(from, to);
+  });
   if (error) throw new Error(error.message);
 
   return data.map((r) => ({
@@ -66,14 +70,17 @@ export async function listInvoiceRequestOptions(
   keepId?: string | null,
 ): Promise<Option[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("purchase_requests")
-    .select("id, number, doc_date, status")
-    .eq("project_id", projectId)
-    .not("number", "is", null)
-    .order("doc_date", { ascending: false })
-    .order("created_at", { ascending: false })
-    .limit(200);
+  const { data, error } = await selectAll((from, to) =>
+    supabase
+      .from("purchase_requests")
+      .select("id, number, doc_date, status", { count: "exact" })
+      .eq("project_id", projectId)
+      .not("number", "is", null)
+      .order("doc_date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to),
+  );
   if (error) throw new Error(error.message);
   // Уже привязанная заявка остаётся в списке, даже если её закрыли.
   return data
@@ -220,21 +227,29 @@ export async function listExpenseRows(
 ): Promise<ExpenseRow[]> {
   const supabase = await createClient();
   const [docs, priced] = await Promise.all([
-    supabase
-      .from("supplier_invoices")
-      .select(
-        "id, number, status, doc_date, created_at, category_id, supplier_id, supplier_doc_number, currency, suppliers(name), supplier_invoice_items(id, line_no, description, material_id, category_id, unit_id, quantity, materials(name), units_of_measure(code))",
-      )
-      .eq("organization_id", orgId)
-      .eq("project_id", projectId)
-      .order("doc_date")
-      .order("created_at")
-      .limit(3000),
+    selectAll((from, to) =>
+      supabase
+        .from("supplier_invoices")
+        .select(
+          "id, number, status, doc_date, created_at, category_id, supplier_id, supplier_doc_number, currency, suppliers(name), supplier_invoice_items(id, line_no, description, material_id, category_id, unit_id, quantity, materials(name), units_of_measure(code))",
+          { count: "exact" },
+        )
+        .eq("organization_id", orgId)
+        .eq("project_id", projectId)
+        .order("doc_date")
+        .order("created_at")
+        .order("id")
+        .range(from, to),
+    ),
     access.prices
-      ? supabase
-          .from("supplier_invoice_items_priced")
-          .select("id, price, amount")
-          .eq("project_id", projectId)
+      ? selectAll((from, to) =>
+          supabase
+            .from("supplier_invoice_items_priced")
+            .select("id, price, amount", { count: "exact" })
+            .eq("project_id", projectId)
+            .order("id")
+            .range(from, to),
+        )
       : Promise.resolve({
           data: [] as { id: string | null; price: number | null; amount: number | null }[],
           error: null,
@@ -294,37 +309,48 @@ export async function listInvoiceJournal(
   access: { prices: boolean; debts: boolean },
 ): Promise<InvoiceJournalRow[]> {
   const supabase = await createClient();
-  let query = supabase
-    .from("supplier_invoices")
-    .select(
-      "id, number, doc_date, status, supplier_doc_number, currency, suppliers(name), supplier_invoice_items(id)",
-    )
-    .eq("organization_id", orgId)
-    .eq("project_id", projectId)
-    .order("doc_date", { ascending: false })
-    .order("created_at", { ascending: false })
-    .limit(500);
-  if (f.supplier) query = query.eq("supplier_id", f.supplier);
-  if (f.from) query = query.gte("doc_date", f.from);
-  if (f.to) query = query.lte("doc_date", f.to);
-  if (f.q) query = query.or(`number.ilike.%${f.q}%,supplier_doc_number.ilike.%${f.q}%`);
   const [docs, totals, debts] = await Promise.all([
-    query,
+    selectAll((from, to) => {
+      let query = supabase
+        .from("supplier_invoices")
+        .select(
+          "id, number, doc_date, status, supplier_doc_number, currency, suppliers(name), supplier_invoice_items(id)",
+          { count: "exact" },
+        )
+        .eq("organization_id", orgId)
+        .eq("project_id", projectId)
+        .order("doc_date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false });
+      if (f.supplier) query = query.eq("supplier_id", f.supplier);
+      if (f.from) query = query.gte("doc_date", f.from);
+      if (f.to) query = query.lte("doc_date", f.to);
+      if (f.q) query = query.or(`number.ilike.%${f.q}%,supplier_doc_number.ilike.%${f.q}%`);
+      return query.range(from, to);
+    }),
     access.prices
-      ? supabase
-          .from("supplier_invoices_priced")
-          .select("id, total_amount")
-          .eq("project_id", projectId)
+      ? selectAll((from, to) =>
+          supabase
+            .from("supplier_invoices_priced")
+            .select("id, total_amount", { count: "exact" })
+            .eq("project_id", projectId)
+            .order("id")
+            .range(from, to),
+        )
       : Promise.resolve({
           data: [] as { id: string | null; total_amount: number | null }[],
           error: null,
         }),
     access.debts
-      ? supabase
-          .from("payables")
-          .select("source_doc_id, amount, paid_amount, status")
-          .eq("project_id", projectId)
-          .eq("source_doc_type", "SUPPLIER_INVOICE")
+      ? selectAll((from, to) =>
+          supabase
+            .from("payables")
+            .select("source_doc_id, amount, paid_amount, status", { count: "exact" })
+            .eq("project_id", projectId)
+            .eq("source_doc_type", "SUPPLIER_INVOICE")
+            .order("id")
+            .range(from, to),
+        )
       : Promise.resolve({
           data: [] as {
             source_doc_id: string;
@@ -612,36 +638,47 @@ export async function serviceReconDetail(
 ): Promise<ServiceReconDetail> {
   const supabase = await createClient();
   const [usages, invoices] = await Promise.all([
-    supabase
-      .from("service_usages")
-      .select(
-        "id, doc_date, quantity, blocks(name), work_stages(name), crews(name, leader_name), service_requests(number)",
-      )
-      .eq("project_id", projectId)
-      .eq("service_id", serviceId)
-      .eq("status", "ACTIVE")
-      .gte("doc_date", from)
-      .lte("doc_date", to)
-      .order("doc_date"),
-    supabase
-      .from("supplier_invoices")
-      .select("id, number, doc_date, currency, suppliers(name)")
-      .eq("project_id", projectId)
-      .neq("status", "CANCELLED")
-      .gte("doc_date", from)
-      .lte("doc_date", to),
+    selectAll((rFrom, rTo) =>
+      supabase
+        .from("service_usages")
+        .select(
+          "id, doc_date, quantity, blocks(name), work_stages(name), crews(name, leader_name), service_requests(number)",
+          { count: "exact" },
+        )
+        .eq("project_id", projectId)
+        .eq("service_id", serviceId)
+        .eq("status", "ACTIVE")
+        .gte("doc_date", from)
+        .lte("doc_date", to)
+        .order("doc_date")
+        .order("id")
+        .range(rFrom, rTo),
+    ),
+    selectAll((rFrom, rTo) =>
+      supabase
+        .from("supplier_invoices")
+        .select("id, number, doc_date, currency, suppliers(name)", { count: "exact" })
+        .eq("project_id", projectId)
+        .neq("status", "CANCELLED")
+        .gte("doc_date", from)
+        .lte("doc_date", to)
+        .order("id")
+        .range(rFrom, rTo),
+    ),
   ]);
   if (usages.error) throw new Error(usages.error.message);
   if (invoices.error) throw new Error(invoices.error.message);
   const byInvoice = new Map(invoices.data.map((v) => [v.id, v]));
   const ids = [...byInvoice.keys()];
-  const priced = ids.length
-    ? await supabase
-        .from("supplier_invoice_items_priced")
-        .select("id, supplier_invoice_id, quantity, price, amount")
-        .eq("service_id", serviceId)
-        .in("supplier_invoice_id", ids)
-    : { data: [], error: null };
+  const priced = await selectAllIn(ids, (chunk, rFrom, rTo) =>
+    supabase
+      .from("supplier_invoice_items_priced")
+      .select("id, supplier_invoice_id, quantity, price, amount", { count: "exact" })
+      .eq("service_id", serviceId)
+      .in("supplier_invoice_id", chunk)
+      .order("id")
+      .range(rFrom, rTo),
+  );
   if (priced.error) throw new Error(priced.error.message);
   return {
     usages: usages.data.map((u) => {

@@ -2,6 +2,7 @@ import "server-only";
 
 import type { SheetRow } from "@/components/sheet/use-row-sheet";
 import { createClient } from "@/lib/supabase/server";
+import { selectAll } from "@/lib/supabase/select-all";
 
 /**
  * Склад таблицами (Д-100): строки «Прихода», «Расхода», «Услуг» и «Нормативов» для таблиц как в
@@ -45,28 +46,40 @@ function chainStart(docs: { id: string; created_at: string; parent: string | nul
 export async function listIncomingRows(projectId: string): Promise<IncomingRow[]> {
   const supabase = await createClient();
   const [receipts, openings, chain] = await Promise.all([
-    supabase
-      .from("goods_receipts")
-      .select(
-        "id, number, doc_date, created_at, purchase_requests(number), goods_receipt_items(id, line_no, material_id, received_quantity, materials(name, unit_id, units_of_measure(code)))",
-      )
-      .eq("project_id", projectId)
-      .eq("status", "POSTED")
-      .limit(3000),
-    supabase
-      .from("opening_balances")
-      .select(
-        "id, number, doc_date, created_at, opening_stock_items(id, line_no, material_id, quantity, materials(name, unit_id, units_of_measure(code)))",
-      )
-      .eq("project_id", projectId)
-      .eq("kind", "STOCK")
-      .eq("status", "POSTED"),
-    supabase
-      .from("goods_receipts")
-      .select("id, created_at, corrects_receipt_id")
-      .eq("project_id", projectId)
-      .in("status", ["POSTED", "CORRECTED"])
-      .limit(5000),
+    selectAll((from, to) =>
+      supabase
+        .from("goods_receipts")
+        .select(
+          "id, number, doc_date, created_at, purchase_requests(number), goods_receipt_items(id, line_no, material_id, received_quantity, materials(name, unit_id, units_of_measure(code)))",
+          { count: "exact" },
+        )
+        .eq("project_id", projectId)
+        .eq("status", "POSTED")
+        .order("id")
+        .range(from, to),
+    ),
+    selectAll((from, to) =>
+      supabase
+        .from("opening_balances")
+        .select(
+          "id, number, doc_date, created_at, opening_stock_items(id, line_no, material_id, quantity, materials(name, unit_id, units_of_measure(code)))",
+          { count: "exact" },
+        )
+        .eq("project_id", projectId)
+        .eq("kind", "STOCK")
+        .eq("status", "POSTED")
+        .order("id")
+        .range(from, to),
+    ),
+    selectAll((from, to) =>
+      supabase
+        .from("goods_receipts")
+        .select("id, created_at, corrects_receipt_id", { count: "exact" })
+        .eq("project_id", projectId)
+        .in("status", ["POSTED", "CORRECTED"])
+        .order("id")
+        .range(from, to),
+    ),
   ]);
   if (chain.error) throw new Error(chain.error.message);
   const startOf = chainStart(
@@ -157,20 +170,27 @@ export type OutgoingRow = SheetRow<OutgoingDraft> & {
 export async function listOutgoingRows(projectId: string): Promise<OutgoingRow[]> {
   const supabase = await createClient();
   const [{ data, error }, chain] = await Promise.all([
-    supabase
-      .from("material_issues")
-      .select(
-        "id, number, doc_date, created_at, block_id, floor_id, stage_id, crew_id, material_issue_items(id, line_no, material_id, quantity, materials(name, units_of_measure(code))), material_returns(id, number, status, doc_date, created_at, material_return_items(id, material_issue_item_id, quantity))",
-      )
-      .eq("project_id", projectId)
-      .eq("status", "POSTED")
-      .limit(3000),
-    supabase
-      .from("material_issues")
-      .select("id, created_at, replaces_issue_id")
-      .eq("project_id", projectId)
-      .in("status", ["POSTED", "REVERSED"])
-      .limit(5000),
+    selectAll((from, to) =>
+      supabase
+        .from("material_issues")
+        .select(
+          "id, number, doc_date, created_at, block_id, floor_id, stage_id, crew_id, material_issue_items(id, line_no, material_id, quantity, materials(name, units_of_measure(code))), material_returns(id, number, status, doc_date, created_at, material_return_items(id, material_issue_item_id, quantity))",
+          { count: "exact" },
+        )
+        .eq("project_id", projectId)
+        .eq("status", "POSTED")
+        .order("id")
+        .range(from, to),
+    ),
+    selectAll((from, to) =>
+      supabase
+        .from("material_issues")
+        .select("id, created_at, replaces_issue_id", { count: "exact" })
+        .eq("project_id", projectId)
+        .in("status", ["POSTED", "REVERSED"])
+        .order("id")
+        .range(from, to),
+    ),
   ]);
   if (error) throw new Error(error.message);
   if (chain.error) throw new Error(chain.error.message);
@@ -268,16 +288,20 @@ export type ServiceUsageRow = SheetRow<ServiceDraft> & { unitCode: string; reque
 
 export async function listServiceRows(projectId: string): Promise<ServiceUsageRow[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("service_usages")
-    .select(
-      "id, doc_date, service_id, quantity, block_id, floor_id, stage_id, crew_id, service_request_id, services(name, unit_id, units_of_measure(code)), service_requests(number)",
-    )
-    .eq("project_id", projectId)
-    .eq("status", "ACTIVE")
-    .order("doc_date")
-    .order("created_at")
-    .limit(3000);
+  const { data, error } = await selectAll((from, to) =>
+    supabase
+      .from("service_usages")
+      .select(
+        "id, doc_date, service_id, quantity, block_id, floor_id, stage_id, crew_id, service_request_id, services(name, unit_id, units_of_measure(code)), service_requests(number)",
+        { count: "exact" },
+      )
+      .eq("project_id", projectId)
+      .eq("status", "ACTIVE")
+      .order("doc_date")
+      .order("created_at")
+      .order("id")
+      .range(from, to),
+  );
   if (error) throw new Error(error.message);
   return data.map((u) => ({
     key: u.id,
@@ -334,15 +358,19 @@ export async function listServiceRequests(
 ): Promise<ServiceRequestRow[]> {
   const supabase = await createClient();
   const [{ data, error }, { data: members }] = await Promise.all([
-    supabase
-      .from("service_requests")
-      .select(
-        "id, number, doc_date, planned_date, service_id, quantity, block_id, floor_id, stage_id, crew_id, note, status, decision_comment, cancel_reason, created_by, services(name, units_of_measure(code)), service_usages(quantity, status)",
-      )
-      .eq("project_id", projectId)
-      .order("doc_date", { ascending: false })
-      .order("created_at", { ascending: false })
-      .limit(1000),
+    selectAll((from, to) =>
+      supabase
+        .from("service_requests")
+        .select(
+          "id, number, doc_date, planned_date, service_id, quantity, block_id, floor_id, stage_id, crew_id, note, status, decision_comment, cancel_reason, created_by, services(name, units_of_measure(code)), service_usages(quantity, status)",
+          { count: "exact" },
+        )
+        .eq("project_id", projectId)
+        .order("doc_date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(from, to),
+    ),
     supabase.from("organization_members").select("user_id, full_name").eq("organization_id", orgId),
   ]);
   if (error) throw new Error(error.message);
@@ -386,9 +414,16 @@ export type NormUsage = {
 
 export async function listNormUsage(projectId: string): Promise<NormUsage[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("norm_usage", { p_project: projectId });
+  const { data, error } = await selectAll((from, to) =>
+    supabase
+      .rpc("norm_usage", { p_project: projectId }, { count: "exact" })
+      .order("material_id")
+      .order("block_id")
+      .order("stage_id")
+      .range(from, to),
+  );
   if (error) throw new Error(error.message);
-  return (data ?? []).map((n) => ({
+  return data.map((n) => ({
     materialId: n.material_id,
     blockId: n.block_id,
     stageId: n.stage_id,
@@ -444,9 +479,25 @@ export async function warehouseReport(
 ): Promise<WarehouseReport> {
   const supabase = await createClient();
   const [inc, outgoing, bal, services] = await Promise.all([
-    supabase.rpc("report_warehouse_incoming", { p_project: projectId, p_from: from, p_to: to }),
+    selectAll((rFrom, rTo) =>
+      supabase
+        .rpc(
+          "report_warehouse_incoming",
+          { p_project: projectId, p_from: from, p_to: to },
+          { count: "exact" },
+        )
+        .order("material")
+        .order("material_id")
+        .range(rFrom, rTo),
+    ),
     warehouseOutgoing(projectId, from, to),
-    supabase.rpc("report_warehouse_balance", { p_project: projectId, p_to: to }),
+    selectAll((rFrom, rTo) =>
+      supabase
+        .rpc("report_warehouse_balance", { p_project: projectId, p_to: to }, { count: "exact" })
+        .order("material")
+        .order("material_id")
+        .range(rFrom, rTo),
+    ),
     warehouseServices(projectId, from, to),
   ]);
   for (const r of [inc, bal]) if (r.error) throw new Error(r.error.message);
@@ -475,16 +526,20 @@ export async function warehouseServices(
   to: string,
 ): Promise<WarehouseReport["services"]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("service_usages")
-    .select(
-      "quantity, crew_id, services(name, units_of_measure(code)), blocks(name), floors(name), work_stages(name), crews(name, leader_name)",
-    )
-    .eq("project_id", projectId)
-    .eq("status", "ACTIVE")
-    .gte("doc_date", from)
-    .lte("doc_date", to)
-    .limit(5000);
+  const { data, error } = await selectAll((rFrom, rTo) =>
+    supabase
+      .from("service_usages")
+      .select(
+        "quantity, crew_id, services(name, units_of_measure(code)), blocks(name), floors(name), work_stages(name), crews(name, leader_name)",
+        { count: "exact" },
+      )
+      .eq("project_id", projectId)
+      .eq("status", "ACTIVE")
+      .gte("doc_date", from)
+      .lte("doc_date", to)
+      .order("id")
+      .range(rFrom, rTo),
+  );
   if (error) throw new Error(error.message);
   const groups = new Map<string, WarehouseReport["services"][number]>();
   for (const u of data) {
@@ -527,14 +582,27 @@ export async function warehouseOutgoing(
   crew?: string,
 ): Promise<WarehouseReport["outgoing"]> {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("report_warehouse_outgoing", {
-    p_project: projectId,
-    p_from: from,
-    p_to: to,
-    ...(crew ? { p_crew: crew } : {}),
-  });
+  const { data, error } = await selectAll((rFrom, rTo) =>
+    supabase
+      .rpc(
+        "report_warehouse_outgoing",
+        {
+          p_project: projectId,
+          p_from: from,
+          p_to: to,
+          ...(crew ? { p_crew: crew } : {}),
+        },
+        { count: "exact" },
+      )
+      .order("material")
+      .order("material_id")
+      .order("block", { nullsFirst: true })
+      .order("floor", { nullsFirst: true })
+      .order("stage", { nullsFirst: true })
+      .range(rFrom, rTo),
+  );
   if (error) throw new Error(error.message);
-  return (data ?? []).map((r) => ({
+  return data.map((r) => ({
     material: r.material,
     unit: r.unit,
     block: r.block ?? "",

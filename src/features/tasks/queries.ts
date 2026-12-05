@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
+import { selectAll } from "@/lib/supabase/select-all";
 
 import type { TaskPriority, TaskStatus } from "./labels";
 
@@ -26,20 +27,23 @@ export type TasksFilter = {
 /** Задачи, видимые пользователю (RLS, Д-74): исполнитель — свои, управляющий — своих объектов, бухгалтер — все. */
 export async function listTasks(orgId: string, f: TasksFilter): Promise<TaskRow[]> {
   const supabase = await createClient();
-  let q = supabase
-    .from("tasks")
-    .select(
-      "id, number, title, due_date, priority, status, assignee_member_id, projects(code, name), organization_members(full_name)",
-    )
-    .eq("organization_id", orgId)
-    .order("due_date", { ascending: true, nullsFirst: false })
-    .order("created_at", { ascending: false })
-    .limit(300);
-  if (f.status) q = q.eq("status", f.status);
-  else if (f.open) q = q.not("status", "in", "(DONE,CANCELLED)");
-  if (f.project) q = q.eq("project_id", f.project);
-  if (f.assignee) q = q.eq("assignee_member_id", f.assignee);
-  const { data, error } = await q;
+  const { data, error } = await selectAll((from, to) => {
+    let q = supabase
+      .from("tasks")
+      .select(
+        "id, number, title, due_date, priority, status, assignee_member_id, projects(code, name), organization_members(full_name)",
+        { count: "exact" },
+      )
+      .eq("organization_id", orgId)
+      .order("due_date", { ascending: true, nullsFirst: false })
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false });
+    if (f.status) q = q.eq("status", f.status);
+    else if (f.open) q = q.not("status", "in", "(DONE,CANCELLED)");
+    if (f.project) q = q.eq("project_id", f.project);
+    if (f.assignee) q = q.eq("assignee_member_id", f.assignee);
+    return q.range(from, to);
+  });
   if (error) throw new Error(error.message);
   return data.map((t) => ({
     id: t.id,

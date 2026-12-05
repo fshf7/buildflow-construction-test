@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
+import { selectAll } from "@/lib/supabase/select-all";
 
 export type Option = { id: string; label: string };
 export type MaterialOption = { id: string; name: string; unitId: string; unit: string };
@@ -20,12 +21,16 @@ export async function listProjectOptions(orgId: string): Promise<Option[]> {
 
 export async function listMaterialOptions(orgId: string): Promise<MaterialOption[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("materials")
-    .select("id, name, unit_id, units_of_measure(code)")
-    .eq("organization_id", orgId)
-    .eq("is_active", true)
-    .order("name");
+  const { data, error } = await selectAll((from, to) =>
+    supabase
+      .from("materials")
+      .select("id, name, unit_id, units_of_measure(code)", { count: "exact" })
+      .eq("organization_id", orgId)
+      .eq("is_active", true)
+      .order("name")
+      .order("id")
+      .range(from, to),
+  );
   if (error) throw new Error(error.message);
   return data.map((m) => ({
     id: m.id,
@@ -37,12 +42,16 @@ export async function listMaterialOptions(orgId: string): Promise<MaterialOption
 
 export async function listSupplierOptions(orgId: string): Promise<Option[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("suppliers")
-    .select("id, name")
-    .eq("organization_id", orgId)
-    .eq("is_active", true)
-    .order("name");
+  const { data, error } = await selectAll((from, to) =>
+    supabase
+      .from("suppliers")
+      .select("id, name", { count: "exact" })
+      .eq("organization_id", orgId)
+      .eq("is_active", true)
+      .order("name")
+      .order("id")
+      .range(from, to),
+  );
   if (error) throw new Error(error.message);
   return data.map((s) => ({ id: s.id, label: s.name }));
 }
@@ -60,12 +69,16 @@ export async function listUnitOptions(orgId: string): Promise<Option[]> {
 
 export async function listCrewOptions(orgId: string): Promise<Option[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("crews")
-    .select("id, name")
-    .eq("organization_id", orgId)
-    .eq("is_active", true)
-    .order("name");
+  const { data, error } = await selectAll((from, to) =>
+    supabase
+      .from("crews")
+      .select("id, name", { count: "exact" })
+      .eq("organization_id", orgId)
+      .eq("is_active", true)
+      .order("name")
+      .order("id")
+      .range(from, to),
+  );
   if (error) throw new Error(error.message);
   return data.map((c) => ({ id: c.id, label: c.name }));
 }
@@ -99,12 +112,16 @@ export async function listBlockOptions(projectId: string): Promise<BlockOption[]
  */
 export async function listResponsibleOptions(orgId: string): Promise<Option[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("crews")
-    .select("id, name, leader_name")
-    .eq("organization_id", orgId)
-    .eq("is_active", true)
-    .order("name");
+  const { data, error } = await selectAll((from, to) =>
+    supabase
+      .from("crews")
+      .select("id, name, leader_name", { count: "exact" })
+      .eq("organization_id", orgId)
+      .eq("is_active", true)
+      .order("name")
+      .order("id")
+      .range(from, to),
+  );
   if (error) throw new Error(error.message);
   return data
     .map((c) => {
