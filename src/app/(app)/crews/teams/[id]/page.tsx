@@ -49,7 +49,10 @@ export default async function CrewPage({ params }: PageProps<"/crews/teams/[id]"
       <CrewMembers
         crewId={crew.id}
         members={crew.members}
-        canManage={hasPermission(org, "crews.manage")}
+        canManage={
+          hasPermission(org, "crews.manage_all") ||
+          (hasPermission(org, "crews.manage") && crew.foremanMemberId === org.member_id)
+        }
       />
     </div>
   );

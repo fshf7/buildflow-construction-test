@@ -67,18 +67,26 @@ export async function listUnitOptions(orgId: string): Promise<Option[]> {
   return data.map((u) => ({ id: u.id, label: `${u.code} — ${u.name}` }));
 }
 
-export async function listCrewOptions(orgId: string): Promise<Option[]> {
+/**
+ * Активные бригады. `onlyForemanMemberId` — только бригады этого прораба (D4, В-3: прораб работает
+ * со своими бригадами; управляющий передаёт undefined и видит все).
+ */
+export async function listCrewOptions(
+  orgId: string,
+  onlyForemanMemberId?: string,
+): Promise<Option[]> {
   const supabase = await createClient();
-  const { data, error } = await selectAll((from, to) =>
-    supabase
+  const { data, error } = await selectAll((from, to) => {
+    let q = supabase
       .from("crews")
       .select("id, name", { count: "exact" })
       .eq("organization_id", orgId)
       .eq("is_active", true)
       .order("name")
-      .order("id")
-      .range(from, to),
-  );
+      .order("id");
+    if (onlyForemanMemberId) q = q.eq("foreman_member_id", onlyForemanMemberId);
+    return q.range(from, to);
+  });
   if (error) throw new Error(error.message);
   return data.map((c) => ({ id: c.id, label: c.name }));
 }

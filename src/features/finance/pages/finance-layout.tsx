@@ -17,6 +17,10 @@ export default async function FinanceLayout({
 }) {
   const { org, scope } = await financeScope(params);
   const common = scope.projectId === null;
+  // В-2: «Касса без объекта» — только с правом видеть деньги без объекта (не управляющему).
+  if (common && !hasPermission(org, "finance.view_unassigned")) {
+    redirect("/no-access?reason=forbidden");
+  }
   if (
     !hasAnyPermission(org, [
       "cash.view",

@@ -5,6 +5,7 @@ import { listRates } from "@/features/crews/queries";
 import { requireObject } from "@/features/projects/object";
 import { listBlockOptions, listCrewOptions } from "@/features/shared/lookups";
 import { ActForm } from "@/features/work-acts/components/act-form";
+import { hasPermission } from "@/lib/auth/access-model";
 import { businessToday } from "@/lib/format";
 
 export const metadata: Metadata = { title: "Новый акт" };
@@ -15,7 +16,7 @@ export default async function NewWorkActPage({
   const { projectId } = await params;
   const { org, project } = await requireObject(projectId, "work_acts.create");
   const [crews, rates, blocks] = await Promise.all([
-    listCrewOptions(org.id),
+    listCrewOptions(org.id, hasPermission(org, "crews.manage_all") ? undefined : org.member_id),
     listRates(org.id),
     listBlockOptions(project.id),
   ]);

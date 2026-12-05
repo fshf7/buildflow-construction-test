@@ -1,6 +1,7 @@
 "use server";
 
 import { dbErrorMessage, fail, ok, type ActionResult } from "@/lib/actions/result";
+import { hasPermission } from "@/lib/auth/access-model";
 import { authorize } from "@/lib/auth/guard";
 import { toNumber } from "@/lib/decimal";
 import { emptyToNull } from "@/lib/format";
@@ -237,11 +238,14 @@ export async function saveCrew(input: unknown): Promise<ActionResult> {
   const { id, ...v } = parsed.data;
 
   const supabase = await createClient();
+  // D4 (В-3): прораб ведёт только свои бригады и назначается ответственным за них сам;
+  // назначать другого прораба может управляющий (право crews.manage_all, проверка также в RLS).
+  const manageAll = hasPermission(auth.org, "crews.manage_all");
   const row = {
     name: v.name,
     leader_name: emptyToNull(v.leaderName),
     phone: emptyToNull(v.phone),
-    foreman_member_id: v.foremanMemberId || null,
+    foreman_member_id: manageAll ? v.foremanMemberId || null : auth.org.member_id,
     is_active: v.isActive,
   };
   const { error } = id

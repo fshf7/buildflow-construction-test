@@ -32,10 +32,13 @@ export type CrewRow = {
 function CrewForm({
   crew,
   foremen,
+  canAssignForeman,
   onSaved,
 }: {
   crew?: CrewRow;
   foremen: { id: string; label: string }[];
+  /** Назначать ответственного прораба может только управляющий; прораб — всегда он сам. */
+  canAssignForeman: boolean;
   onSaved: () => void;
 }) {
   const router = useRouter();
@@ -82,15 +85,17 @@ function CrewForm({
             <Input id="crew-phone" type="tel" inputMode="tel" {...form.register("phone")} />
           </Field>
         </div>
-        <Field>
-          <FieldLabel htmlFor="crew-foreman">Ответственный прораб</FieldLabel>
-          <NativeSelect
-            id="crew-foreman"
-            placeholder="Не назначен"
-            options={foremen.map((f) => ({ value: f.id, label: f.label }))}
-            {...form.register("foremanMemberId")}
-          />
-        </Field>
+        {canAssignForeman ? (
+          <Field>
+            <FieldLabel htmlFor="crew-foreman">Ответственный прораб</FieldLabel>
+            <NativeSelect
+              id="crew-foreman"
+              placeholder="Не назначен"
+              options={foremen.map((f) => ({ value: f.id, label: f.label }))}
+              {...form.register("foremanMemberId")}
+            />
+          </Field>
+        ) : null}
         <Controller
           control={form.control}
           name="isActive"
@@ -124,10 +129,15 @@ export function CrewsSection({
   crews,
   foremen,
   canManage,
+  canAssignForeman,
+  ownMemberId,
 }: {
   crews: CrewRow[];
   foremen: { id: string; label: string }[];
   canManage: boolean;
+  canAssignForeman: boolean;
+  /** Участник организации, открывший страницу: прораб правит только бригады, где он ответственный. */
+  ownMemberId: string;
 }) {
   return (
     <div className="flex flex-col gap-3">
@@ -142,7 +152,9 @@ export function CrewsSection({
             }
             title="Новая бригада"
           >
-            {(close) => <CrewForm foremen={foremen} onSaved={close} />}
+            {(close) => (
+              <CrewForm foremen={foremen} canAssignForeman={canAssignForeman} onSaved={close} />
+            )}
           </FormDialog>
         </div>
       ) : null}
@@ -165,7 +177,7 @@ export function CrewsSection({
                     .join(" · ") || "—"}
                 </span>
               </span>
-              {canManage ? (
+              {canManage && (canAssignForeman || c.foremanMemberId === ownMemberId) ? (
                 <FormDialog
                   trigger={
                     <Button variant="ghost" size="icon-sm" aria-label={`Изменить: ${c.name}`}>
@@ -174,7 +186,14 @@ export function CrewsSection({
                   }
                   title="Бригада"
                 >
-                  {(close) => <CrewForm crew={c} foremen={foremen} onSaved={close} />}
+                  {(close) => (
+                    <CrewForm
+                      crew={c}
+                      foremen={foremen}
+                      canAssignForeman={canAssignForeman}
+                      onSaved={close}
+                    />
+                  )}
                 </FormDialog>
               ) : null}
             </li>

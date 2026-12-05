@@ -94,12 +94,8 @@ export const COMMON_NAV: readonly NavItem[] = [
     label: "Касса без объекта",
     icon: Landmark,
     hint: "Кассы и счета, средства владельца, общие расходы",
-    permissions: [
-      "cash.view",
-      "payment_requests.view",
-      "cash_accounts.manage",
-      "cash.reversals_report",
-    ],
+    // В-2: деньги без объекта управляющему не показываются; право выдаётся ролям, видящим всю организацию.
+    permissions: ["finance.view_unassigned"],
   },
   {
     path: "/reports",

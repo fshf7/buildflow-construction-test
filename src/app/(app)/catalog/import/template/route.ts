@@ -9,7 +9,7 @@ export async function GET(request: Request) {
   const kind = new URL(request.url).searchParams.get("kind");
   if (!isImportKind(kind)) return new Response("Неизвестный справочник", { status: 404 });
   const org = await getCurrentOrg();
-  if (!org || !hasPermission(org, kind === "crews" ? "crews.manage" : "catalog.manage")) {
+  if (!org || !hasPermission(org, kind === "crews" ? "crews.manage_all" : "catalog.manage")) {
     return new Response("Недостаточно прав", { status: 403 });
   }
   const def = IMPORT_KINDS[kind];

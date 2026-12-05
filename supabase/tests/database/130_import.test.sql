@@ -155,11 +155,11 @@ select results_eq($$ select name, phone, address from public.suppliers where tax
   $$ values ('ООО «Бетон-Сервис»'::text, '+992 900 11 22 33'::text, 'Душанбе'::text) $$, 'пустые поля не затирают заполненные');
 
 -- Бригады: прораб по email; права.
-select is(pg_temp.imp('foreman', 'crews', '[{"row":2,"name":"Бригада Юсупова","leader_name":"Юсупов","foreman_email":"FOREMAN@t.local"}]'),
+select is(pg_temp.imp('pm', 'crews', '[{"row":2,"name":"Бригада Юсупова","leader_name":"Юсупов","foreman_email":"FOREMAN@t.local"}]'),
   '{"created":1,"updated":0,"skipped":0}'::jsonb, 'прораб импортирует бригады');
 select is((select m.email from public.crews c join public.organization_members m on m.id = c.foreman_member_id
            where c.name = 'Бригада Юсупова'), 'foreman@t.local', 'ответственный прораб найден по email');
-select throws_ok($$ select pg_temp.imp('foreman', 'crews', '[{"row":2,"name":"Бригада Икс","foreman_email":"acc@t.local"}]') $$,
+select throws_ok($$ select pg_temp.imp('pm', 'crews', '[{"row":2,"name":"Бригада Икс","foreman_email":"acc@t.local"}]') $$,
   'P0001', 'BF_IMPORT_INVALID', 'email не прораба — ошибка строки');
 select throws_ok($$ select pg_temp.imp('foreman', 'materials', '[{"row":2,"name":"Цемент","unit_code":"кг"}]') $$,
   '42501', 'BF_FORBIDDEN', 'прораб не импортирует материалы');

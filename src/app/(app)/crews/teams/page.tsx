@@ -41,7 +41,7 @@ export default async function CrewsPage() {
         title="Бригады"
         description="Откройте бригаду, чтобы увидеть состав и договорные тарифы."
         actions={
-          hasPermission(org, "crews.manage") ? (
+          hasPermission(org, "crews.manage_all") ? (
             <Link
               href="/catalog/import?kind=crews"
               className={buttonVariants({ variant: "outline" })}
@@ -53,6 +53,8 @@ export default async function CrewsPage() {
       />
       <CrewsSection
         canManage={hasPermission(org, "crews.manage")}
+        canAssignForeman={hasPermission(org, "crews.manage_all")}
+        ownMemberId={org.member_id}
         foremen={foremen}
         crews={crews.map((c) => ({
           id: c.id,

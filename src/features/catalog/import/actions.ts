@@ -31,7 +31,7 @@ export type Preview = { kind: ImportKind; rows: PreviewRow[]; fileErrors: RowErr
 const norm = (s: string | null | undefined) => (s ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 
 function canImport(org: OrgAccess, kind: ImportKind): boolean {
-  return hasPermission(org, kind === "crews" ? "crews.manage" : "catalog.manage");
+  return hasPermission(org, kind === "crews" ? "crews.manage_all" : "catalog.manage");
 }
 
 async function guard(

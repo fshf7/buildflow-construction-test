@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: "Импорт справочнико�
 export default async function CatalogImportPage({ searchParams }: PageProps<"/catalog/import">) {
   const org = await requireOrg();
   const allowed = (Object.keys(IMPORT_KINDS) as ImportKind[]).filter((k) =>
-    hasPermission(org, k === "crews" ? "crews.manage" : "catalog.manage"),
+    hasPermission(org, k === "crews" ? "crews.manage_all" : "catalog.manage"),
   );
   if (allowed.length === 0) redirect("/no-access?reason=forbidden");
   const { kind: raw } = await searchParams;

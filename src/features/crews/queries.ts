@@ -53,7 +53,7 @@ export async function getCrew(id: string) {
   const { data, error } = await supabase
     .from("crews")
     .select(
-      "id, name, leader_name, phone, is_active, organization_members(full_name), crew_members(id, full_name, phone, position, is_active)",
+      "id, name, leader_name, phone, is_active, foreman_member_id, organization_members(full_name), crew_members(id, full_name, phone, position, is_active)",
     )
     .eq("id", id)
     .maybeSingle();
@@ -65,6 +65,7 @@ export async function getCrew(id: string) {
     leaderName: data.leader_name,
     phone: data.phone,
     isActive: data.is_active,
+    foremanMemberId: data.foreman_member_id,
     foremanName: data.organization_members?.full_name ?? null,
     members: data.crew_members
       .map((m): CrewMember => ({

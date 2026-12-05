@@ -8,6 +8,7 @@ import { listBlockOptions, listCrewOptions } from "@/features/shared/lookups";
 import { ActForm } from "@/features/work-acts/components/act-form";
 import { getWorkAct } from "@/features/work-acts/queries";
 import { requireUser } from "@/lib/auth/session";
+import { hasPermission } from "@/lib/auth/access-model";
 import { businessToday } from "@/lib/format";
 import { objectHref } from "@/lib/routes";
 
@@ -25,7 +26,7 @@ export default async function EditWorkActPage({
   if (act.status !== "DRAFT" || act.createdBy !== user.id)
     redirect(objectHref(project.id, `/acts/${id}`));
   const [crews, rates, blocks] = await Promise.all([
-    listCrewOptions(org.id),
+    listCrewOptions(org.id, hasPermission(org, "crews.manage_all") ? undefined : org.member_id),
     listRates(org.id),
     listBlockOptions(act.projectId),
   ]);
